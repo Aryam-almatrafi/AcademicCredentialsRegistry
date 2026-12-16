@@ -269,4 +269,156 @@ contract CredentialRegistry is AccessControl {
     // propose / approve / suspend / revoke / verify, with their events and errors,
     // using: onlyIssuer, onlyApprover, credentialExists, onlySameUniversity,
     //        Status, Credential, credentials, APPROVAL_WINDOW.
+// ───────────────────────── Events ──────────────────────────
+
+event CredentialProposed(
+    bytes32 indexed credentialHash,
+    uint32 indexed universityId,
+    address indexed proposer
+);
+
+event CredentialApproved(
+    bytes32 indexed credentialHash,
+    address indexed approver
+);
+
+event CredentialSuspended(
+    bytes32 indexed credentialHash,
+    address indexed approver
+);
+
+event CredentialRevoked(
+    bytes32 indexed credentialHash,
+    address indexed approver
+);
+
+// ───────────────────────── Errors ──────────────────────────
+
+error CredentialAlreadyExists(bytes32 credentialHash);
+error InvalidCredentialStatus();
+error ApprovalWindowExpired();
+function proposeCredential(
+    bytes32 credentialHash,
+    bytes32 holderCommitment
+)
+    external
+    onlyIssuer
+{
+    if (credentials[credentialHash].status != Status.None) {
+        revert CredentialAlreadyExists(credentialHash);
+    }
+
+    uint32 universityId = employees[msg.sender].universityId;
+
+    credentials[credentialHash] = Credential({
+        holderCommitment: holderCommitment,
+        proposer: msg.sender,
+        universityId: universityId,
+        proposedAt: uint64(block.timestamp),
+        approver: address(0),
+        issuedAt: 0,
+        status: Status.Proposed
+    });
+
+    emit CredentialProposed(
+        credentialHash,
+        universityId,
+        msg.sender
+    );
+} function approveCredential(
+    bytes32 credentialHash
+)
+    external
+    onlyApprover
+    credentialExists(credentialHash)
+    onlySameUniversity(credentialHash)
+{
+    Credential storage credential =
+        credentials[credentialHash];
+
+    if (credential.status != Status.Proposed) {
+        revert InvalidCredentialStatus();
+    }
+
+    if (
+        block.timestamp >
+        credential.proposedAt + APPROVAL_WINDOW
+    ) {
+        revert ApprovalWindowExpired();
+    }
+
+    credential.approver = msg.sender;
+    credential.issuedAt = uint64(block.timestamp);
+    credential.status = Status.Active;
+
+    emit CredentialApproved(
+        credentialHash,
+        msg.sender
+    );
+} function suspendCredential(
+    bytes32 credentialHash
+)
+    external
+    onlyApprover
+    credentialExists(credentialHash)
+    onlySameUniversity(credentialHash)
+{
+    Credential storage credential =
+        credentials[credentialHash];
+
+    if (credential.status != Status.Active) {
+        revert InvalidCredentialStatus();
+    }
+
+    credential.status = Status.Suspended;
+
+    emit CredentialSuspended(
+        credentialHash,
+        msg.sender
+    );
+} function revokeCredential(
+    bytes32 credentialHash
+)
+    external
+    onlyApprover
+    credentialExists(credentialHash)
+    onlySameUniversity(credentialHash)
+{
+    Credential storage credential =
+        credentials[credentialHash];
+
+    if (
+        credential.status != Status.Active &&
+        credential.status != Status.Suspended
+    ) {
+        revert InvalidCredentialStatus();
+    }
+
+    credential.status = Status.Revoked;
+
+    emit CredentialRevoked(
+        credentialHash,
+        msg.sender
+    );
+} function verifyCredential(
+    bytes32 credentialHash
+)
+    external
+    view
+    credentialExists(credentialHash)
+    returns (
+        Status status,
+        uint32 universityId,
+        uint64 issuedAt
+    )
+{
+    Credential storage credential =
+        credentials[credentialHash];
+
+    return (
+        credential.status,
+        credential.universityId,
+        credential.issuedAt
+    );
+} 
 }
