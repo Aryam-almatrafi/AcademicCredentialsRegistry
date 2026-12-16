@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+
+/// @title CredentialRegistry — Part 2: base contract and permissions
+/// @notice Academic Credentials Registry (use case 1).
+///         This part defines the roles, data model (structs, enums, mappings),
+///         university and employee management, and the modifiers that
+///         Part 3 (propose / approve / suspend / revoke / verify) builds on.
+/// @dev    Roles:
+///         - DEFAULT_ADMIN_ROLE    : supervising authority (e.g. the ministry). Adds universities.
+///         - UNIVERSITY_ADMIN_ROLE : one per university. Adds/removes that university's staff.
+///         - ISSUER_ROLE           : university employee who PROPOSES a credential.
+///         - APPROVER_ROLE         : university employee who APPROVES a credential.
+///         - Public                : anyone can verify a credential (Part 3).
+///         Business rules enforced here:
+///         - One address = one function only (admin, university admin, issuer OR approver),
+///           so no single person can both propose and approve a credential.
+///         - An employee belongs to exactly one university.
+///         - A deactivated university's admin and staff lose all write powers immediately.
+///         - Managed roles can only be granted/revoked through the registry functions,
+///           never through raw grantRole/revokeRole, so roles and mappings stay in sync.
+contract CredentialRegistry is AccessControl {
+    // ───────────────────────────── Roles ─────────────────────────────
+    bytes32 public constant UNIVERSITY_ADMIN_ROLE = keccak256("UNIVERSITY_ADMIN_ROLE");
+    bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
+    bytes32 public constant APPROVER_ROLE = keccak256("APPROVER_ROLE");
+
+    /// @notice A proposed credential must be approved within this window (used in Part 3).
+    uint64 public constant APPROVAL_WINDOW = 7 days;
+
+    // ───────────────────────────── Enums ─────────────────────────────
+    /// @dev None = the record does not exist (default value of the enum).
+    enum Status { None, Proposed, Active, Suspended, Revoked }
+
+    enum StaffRole { None, Issuer, Approver }
+
+    // ──────────────────────────── Structs ────────────────────────────
+    struct University {
+        address admin;   // 20 bytes ┐ same storage slot
+        bool active;     //  1 byte  ┘
+        string name;     // university name is public information, not personal data
+    }
+
+    struct Employee {
+        uint32 universityId; // 0 = not an employee
+        StaffRole role;
+    }
+
+    /// @dev Privacy: no personal data on-chain. The key of the mapping is
+    ///      keccak256 of the degree document, and the holder is a commitment
+    ///      keccak256(studentId, salt). The document and salt stay off-chain
+    ///      with the graduate, who shares them only with a verifier.
+    ///      Fields ordered so the struct fits in 3 storage slots.
+    struct Credential {
+        bytes32 holderCommitment; // slot 1
+        address proposer;         // slot 2 (20)
+        uint32 universityId;      // slot 2 (4)
+        uint64 proposedAt;        // slot 2 (8)
+        address approver;         // slot 3 (20)
+        uint64 issuedAt;          // slot 3 (8)
+        Status status;            // slot 3 (1)
+    }
+
+    // ─────────────────────────── Mappings ────────────────────────────
+    uint32 public universityCount;
+    mapping(uint32 => University) public universities;       // universityId => University
+    mapping(address => uint32) public universityOfAdmin;      // university admin => universityId
+    mapping(address => Employee) public employees;            // employee => Employee
+    mapping(bytes32 => Credential) public credentials;        // credentialHash => Credential (used in Part 3)
+
+    // ─────────────────────────── Events ──────────────────────────────
+    event UniversityAdded(uint32 indexed universityId, address indexed admin, string name);
+    event UniversityStatusChanged(uint32 indexed universityId, bool active);
+    event UniversityAdminChanged(uint32 indexed universityId, address indexed oldAdmin, address indexed newAdmin);
+    event EmployeeAdded(uint32 indexed universityId, address indexed account, StaffRole role);
+    event EmployeeRemoved(uint32 indexed universityId, address indexed account, StaffRole role);
+
+    // ─────────────────────────── Errors ──────────────────────────────
+    error ZeroAddress();
+    error EmptyName();
+    error AlreadyRegistered(address account);
+    error UniversityNotFound(uint32 universityId);
+    error UniversityInactive(uint32 universityId);
+    error StatusUnchanged();
+    error InvalidStaffRole();
+    error EmployeeNotFound(address account);
+    error NotSameUniversity();
+    error CredentialNotFound(bytes32 credentialHash);
+    error UseRegistryFunctions(bytes32 role);
+
+    // ────────────────────────── Modifiers ────────────────────────────
+    modifier onlyAdmin() {
+        _checkRole(DEFAULT_ADMIN_ROLE);
+        _;
+    }
+
+    /// @dev Caller is the admin of an existing, active university.
+    modifier onlyUniversityAdmin() {
+        _checkRole(UNIVERSITY_ADMIN_ROLE);
+        _requireActiveUniversity(universityOfAdmin[msg.sender]);
+        _;
+    }
+
+    /// @dev Caller is an issuer of an active university. (Part 3: propose)
+    modifier onlyIssuer() {
+        _checkRole(ISSUER_ROLE);
+        _requireActiveUniversity(employees[msg.sender].universityId);
+        _;
+    }
+
+    /// @dev Caller is an approver of an active university. (Part 3: approve, suspend, revoke)
+    modifier onlyApprover() {
+        _checkRole(APPROVER_ROLE);
+        _requireActiveUniversity(employees[msg.sender].universityId);
+        _;
+    }
+
+    modifier universityExists(uint32 universityId) {
+        if (universityId == 0 || universityId > universityCount) revert UniversityNotFound(universityId);
+        _;
+    }
+
+    /// @dev The credential exists. (Part 3)
+    modifier credentialExists(bytes32 credentialHash) {
+        if (credentials[credentialHash].status == Status.None) revert CredentialNotFound(credentialHash);
+        _;
+    }
+
+    /// @dev The caller works at the university that owns the credential,
+    ///      so a university can never touch another university's credentials. (Part 3)
+    modifier onlySameUniversity(bytes32 credentialHash) {
+        if (credentials[credentialHash].universityId != employees[msg.sender].universityId) {
+            revert NotSameUniversity();
+        }
+        _;
+    }
+
+    // ───────────────────────── Constructor ───────────────────────────
+    constructor() {
+        _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+    }
+
+    // ──────────────────── University management ──────────────────────
+    /// @notice The supervising authority registers a university and its admin.
+    function addUniversity(string calldata name, address admin)
+        external
+        onlyAdmin
+        returns (uint32 universityId)
+    {
+        if (admin == address(0)) revert ZeroAddress();
+        if (bytes(name).length == 0) revert EmptyName();
+        if (_isRegistered(admin)) revert AlreadyRegistered(admin);
+
+        universityId = ++universityCount;
+        universities[universityId] = University({admin: admin, active: true, name: name});
+        universityOfAdmin[admin] = universityId;
+        _grantRole(UNIVERSITY_ADMIN_ROLE, admin);
+
+        emit UniversityAdded(universityId, admin, name);
+    }
+
+    /// @notice Activate or deactivate a university. A deactivated university
+    ///         cannot add staff, propose, approve, suspend or revoke.
+    function setUniversityActive(uint32 universityId, bool active)
+        external
+        onlyAdmin
+        universityExists(universityId)
+    {
+        University storage uni = universities[universityId];
+        if (uni.active == active) revert StatusUnchanged();
+        uni.active = active;
+        emit UniversityStatusChanged(universityId, active);
+    }
+
+    /// @notice Replace a university admin (e.g. if the admin key is lost or stolen).
+    function changeUniversityAdmin(uint32 universityId, address newAdmin)
+        external
+        onlyAdmin
+        universityExists(universityId)
+    {
+        if (newAdmin == address(0)) revert ZeroAddress();
+        if (_isRegistered(newAdmin)) revert AlreadyRegistered(newAdmin);
+
+        University storage uni = universities[universityId];
+        address oldAdmin = uni.admin;
+
+        delete universityOfAdmin[oldAdmin];
+        _revokeRole(UNIVERSITY_ADMIN_ROLE, oldAdmin);
+
+        uni.admin = newAdmin;
+        universityOfAdmin[newAdmin] = universityId;
+        _grantRole(UNIVERSITY_ADMIN_ROLE, newAdmin);
+
+        emit UniversityAdminChanged(universityId, oldAdmin, newAdmin);
+    }
+
+    // ───────────────────── Employee management ───────────────────────
+    /// @notice A university admin adds an issuer or approver to their own university.
+    function addEmployee(address account, StaffRole role) external onlyUniversityAdmin {
+        if (account == address(0)) revert ZeroAddress();
+        if (role == StaffRole.None) revert InvalidStaffRole();
+        if (_isRegistered(account)) revert AlreadyRegistered(account);
+
+        uint32 universityId = universityOfAdmin[msg.sender];
+        employees[account] = Employee({universityId: universityId, role: role});
+        _grantRole(_roleOf(role), account);
+
+        emit EmployeeAdded(universityId, account, role);
+    }
+
+    /// @notice A university admin removes one of their own employees.
+    function removeEmployee(address account) external onlyUniversityAdmin {
+        Employee memory emp = employees[account];
+        if (emp.role == StaffRole.None) revert EmployeeNotFound(account);
+        if (emp.universityId != universityOfAdmin[msg.sender]) revert NotSameUniversity();
+
+        delete employees[account];
+        _revokeRole(_roleOf(emp.role), account);
+
+        emit EmployeeRemoved(emp.universityId, account, emp.role);
+    }
+
+    // ─────────────────────────── Views ───────────────────────────────
+    /// @notice True if the account is an issuer/approver of an active university.
+    function isActiveStaff(address account) external view returns (bool) {
+        Employee memory emp = employees[account];
+        return emp.role != StaffRole.None && universities[emp.universityId].active;
+    }
+
+    // ──────────── Block raw AccessControl role management ─────────────
+    /// @dev Only DEFAULT_ADMIN_ROLE may be granted directly, and never to a
+    ///      university admin or employee (keeps one address = one function).
+    function grantRole(bytes32 role, address account) public override {
+        if (role != DEFAULT_ADMIN_ROLE) revert UseRegistryFunctions(role);
+        if (universityOfAdmin[account] != 0 || employees[account].role != StaffRole.None) {
+            revert AlreadyRegistered(account);
+        }
+        super.grantRole(role, account);
+    }
+
+    function revokeRole(bytes32 role, address account) public override {
+        if (role != DEFAULT_ADMIN_ROLE) revert UseRegistryFunctions(role);
+        super.revokeRole(role, account);
+    }
+
+    function renounceRole(bytes32 role, address callerConfirmation) public override {
+        if (role != DEFAULT_ADMIN_ROLE) revert UseRegistryFunctions(role);
+        super.renounceRole(role, callerConfirmation);
+    }
+
+    // ────────────────────────── Internal ─────────────────────────────
+    function _requireActiveUniversity(uint32 universityId) internal view {
+        if (!universities[universityId].active) revert UniversityInactive(universityId);
+    }
+
+    function _isRegistered(address account) internal view returns (bool) {
+        return universityOfAdmin[account] != 0
+            || employees[account].role != StaffRole.None
+            || hasRole(DEFAULT_ADMIN_ROLE, account);
+    }
+
+    function _roleOf(StaffRole role) internal pure returns (bytes32) {
+        return role == StaffRole.Issuer ? ISSUER_ROLE : APPROVER_ROLE;
+    }
+
+    // ═══════════ Part 3 (certificate lifecycle) goes below ═══════════
+    // propose / approve / suspend / revoke / verify, with their events and errors,
+    // using: onlyIssuer, onlyApprover, credentialExists, onlySameUniversity,
+    //        Status, Credential, credentials, APPROVAL_WINDOW.
+}
