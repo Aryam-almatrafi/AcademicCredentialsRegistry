@@ -122,9 +122,9 @@ contract CredentialRegistry is AccessControl {
         _;
     }
 
-    /// @dev The credential exists. (Part 3)
+    /// @dev A stored credential always has a non-zero proposer.
     modifier credentialExists(bytes32 credentialHash) {
-        if (credentials[credentialHash].status == Status.None) revert CredentialNotFound(credentialHash);
+        if (credentials[credentialHash].proposer == address(0)) revert CredentialNotFound(credentialHash);
         _;
     }
 
@@ -234,6 +234,7 @@ contract CredentialRegistry is AccessControl {
     ///      university admin or employee (keeps one address = one function).
     function grantRole(bytes32 role, address account) public override {
         if (role != DEFAULT_ADMIN_ROLE) revert UseRegistryFunctions(role);
+        if (account == address(0)) revert ZeroAddress();
         if (universityOfAdmin[account] != 0 || employees[account].role != StaffRole.None) {
             revert AlreadyRegistered(account);
         }
@@ -294,6 +295,7 @@ event CredentialRevoked(
 
 // ───────────────────────── Errors ──────────────────────────
 
+error ZeroHash();
 error CredentialAlreadyExists(bytes32 credentialHash);
 error InvalidCredentialStatus();
 error ApprovalWindowExpired();
@@ -304,7 +306,9 @@ function proposeCredential(
     external
     onlyIssuer
 {
-    if (credentials[credentialHash].status != Status.None) {
+    if (credentialHash == bytes32(0) || holderCommitment == bytes32(0)) revert ZeroHash();
+
+    if (credentials[credentialHash].proposer != address(0)) {
         revert CredentialAlreadyExists(credentialHash);
     }
 
