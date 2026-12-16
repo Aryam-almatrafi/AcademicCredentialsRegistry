@@ -1,0 +1,54 @@
+
+Detector: incorrect-equality
+CredentialRegistry.credentialExists(bytes32) (contracts/CredentialRegistry.sol#126-129) uses a dangerous strict equality:
+	- credentials[credentialHash].status == Status.None (contracts/CredentialRegistry.sol#127)
+Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#dangerous-strict-equalities
+
+Detector: timestamp
+CredentialRegistry.approveCredential(bytes32) (contracts/CredentialRegistry.sol#328-358) uses timestamp for comparisons
+	Dangerous comparisons:
+	- block.timestamp > credential.proposedAt + APPROVAL_WINDOW (contracts/CredentialRegistry.sol#344-345)
+Lock.constructor(uint256) (contracts/Lock.sol#13-21) uses timestamp for comparisons
+	Dangerous comparisons:
+	- require(bool,string)(block.timestamp < _unlockTime,Unlock time should be in the future) (contracts/Lock.sol#14-17)
+Lock.withdraw() (contracts/Lock.sol#23-33) uses timestamp for comparisons
+	Dangerous comparisons:
+	- require(bool,string)(block.timestamp >= unlockTime,You can't withdraw yet) (contracts/Lock.sol#27)
+Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#block-timestamp
+
+Detector: pragma
+2 different versions of Solidity are used:
+	- Version constraint ^0.8.20 is used by:
+		-^0.8.20 (node_modules/@openzeppelin/contracts/access/AccessControl.sol#4)
+		-^0.8.20 (node_modules/@openzeppelin/contracts/access/IAccessControl.sol#4)
+		-^0.8.20 (node_modules/@openzeppelin/contracts/utils/Context.sol#4)
+		-^0.8.20 (node_modules/@openzeppelin/contracts/utils/introspection/ERC165.sol#4)
+		-^0.8.20 (node_modules/@openzeppelin/contracts/utils/introspection/IERC165.sol#4)
+	- Version constraint ^0.8.24 is used by:
+		-^0.8.24 (contracts/CredentialRegistry.sol#2)
+		-^0.8.24 (contracts/Lock.sol#2)
+Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#different-pragma-directives-are-used
+
+Detector: solc-version
+Version constraint ^0.8.20 contains known severe issues (https://solidity.readthedocs.io/en/latest/bugs.html)
+	- VerbatimInvalidDeduplication
+	- FullInlinerNonExpressionSplitArgumentEvaluationOrder
+	- MissingSideEffectsOnSelectorAccess.
+It is used by:
+	- ^0.8.20 (node_modules/@openzeppelin/contracts/access/AccessControl.sol#4)
+	- ^0.8.20 (node_modules/@openzeppelin/contracts/access/IAccessControl.sol#4)
+	- ^0.8.20 (node_modules/@openzeppelin/contracts/utils/Context.sol#4)
+	- ^0.8.20 (node_modules/@openzeppelin/contracts/utils/introspection/ERC165.sol#4)
+	- ^0.8.20 (node_modules/@openzeppelin/contracts/utils/introspection/IERC165.sol#4)
+Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#incorrect-versions-of-solidity
+
+Detector: immutable-states
+Lock.owner (contracts/Lock.sol#9) should be immutable 
+Lock.unlockTime (contracts/Lock.sol#8) should be immutable 
+Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#state-variables-that-could-be-declared-immutable
+. analyzed (7 contracts with 102 detectors), 8 result(s) found
+'npx hardhat clean' running (wd: /workspace/scratch/8c6e71266f27/inspect/AcademicCredentialsRegistry-main)
+'npx hardhat clean --global' running (wd: /workspace/scratch/8c6e71266f27/inspect/AcademicCredentialsRegistry-main)
+Problem executing hardhat: npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+'npx hardhat compile --force' running (wd: /workspace/scratch/8c6e71266f27/inspect/AcademicCredentialsRegistry-main)
