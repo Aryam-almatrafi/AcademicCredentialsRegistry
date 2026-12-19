@@ -105,8 +105,7 @@ npx hardhat coverage
 
 ## Deployment
 
-The smart contract will be deployed to Ethereum Sepolia Testnet.
-
+The smart contract has been successfully deployed to Ethereum Sepolia Testnet.
 Deployment command:
 
 ```bash
@@ -115,7 +114,7 @@ npx hardhat run scripts/deploy.js --network sepolia
 
 ## Contract Verification
 
-After deployment, verify the smart contract using Hardhat and Etherscan.
+The smart contract has been successfully verified on Sepolia Etherscan.
 
 ```bash
 npx hardhat verify --network sepolia CONTRACT_ADDRESS
@@ -123,11 +122,24 @@ npx hardhat verify --network sepolia CONTRACT_ADDRESS
 
 ## Contract Address
 
-Pending final deployment.
+0x360035f4Fb250D8D37E96342Ed262f67AEaC1743
 
 ## Etherscan Link
 
-Pending contract verification.
+[View Verified Contract](https://sepolia.etherscan.io/address/0x360035f4Fb250D8D37E96342Ed262f67AEaC1743#code)
+
+## Sepolia Transactions
+
+The following write transactions were successfully executed on Ethereum Sepolia Testnet.
+
+1. Add University
+   Transaction Hash: 0x7e2f700d916a60ad1577cb4099ade756253e70cfcfbf0e51d7e3ba8a3433c091
+
+2. Change University Admin
+   Transaction Hash: 0xc0f76b41b0698230761db7ac373aaa0e74cf67905577dec41604b51bbf019864
+
+3. Set University Active
+   Transaction Hash: 0x7250e79365738850a2119b2e4865c14a19359f9eab974bbecc48cb83324ddec1
 
 ## GitHub Repository
 
@@ -141,12 +153,14 @@ Security findings and improvements will be documented in the final project repor
 
 ## Gas Analysis
 
-Gas consumption will be measured and compared before and after optimization.
+Gas consumption was measured and compared before and after optimization.
 
 The results will be included in the final project report.
 
 ## Project Status
 
-The smart contract has been successfully compiled and deployed locally using Hardhat.
+The CredentialRegistry smart contract has been successfully deployed and verified on Ethereum Sepolia Testnet.
 
-Final testing, security review, and Sepolia deployment are pending.
+All 41 tests passed, and the final test coverage exceeded 85%.
+
+Three write transactions were successfully executed on Sepolia.
