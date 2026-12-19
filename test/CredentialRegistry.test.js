@@ -1,4 +1,4 @@
-const { loadFixture, time } = require("@nomicfoundation/hardhat-toolbox/network-helpers");
+const { time } = require("@nomicfoundation/hardhat-toolbox/network-helpers");
 const { anyValue } = require("@nomicfoundation/hardhat-chai-matchers/withArgs");
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
@@ -10,6 +10,10 @@ const SEVEN_DAYS = 7 * 24 * 60 * 60;
 
 const HASH = ethers.id("degree-document-1");
 const HOLDER = ethers.id("studentId-1:salt");
+
+// Each test deploys a fresh contract instead of using Hardhat snapshots (loadFixture).
+// This avoids FixtureSnapshotError / InvalidSnapshotError when the whole suite runs together.
+const loadFixture = (fixture) => fixture();
 
 describe("CredentialRegistry", function () {
   // Two universities, each with an admin; university 1 and 2 have an approver
