@@ -97,23 +97,25 @@ contract CredentialRegistry is AccessControl {
     }
 
     /// @dev Caller is the admin of an existing, active university.
+    /// @dev Gas: universityOfAdmin[msg.sender] != 0 exactly when the caller holds
+    ///      UNIVERSITY_ADMIN_ROLE (the two are only changed together, and raw
+    ///      grantRole is blocked), so one storage read replaces two.
     modifier onlyUniversityAdmin() {
-        _checkRole(UNIVERSITY_ADMIN_ROLE);
-        _requireActiveUniversity(universityOfAdmin[msg.sender]);
+        uint32 universityId = universityOfAdmin[msg.sender];
+        if (universityId == 0) revert AccessControlUnauthorizedAccount(msg.sender, UNIVERSITY_ADMIN_ROLE);
+        _requireActiveUniversity(universityId);
         _;
     }
 
     /// @dev Caller is an issuer of an active university. (Part 3: propose)
     modifier onlyIssuer() {
-        _checkRole(ISSUER_ROLE);
-        _requireActiveUniversity(employees[msg.sender].universityId);
+        _checkStaff(StaffRole.Issuer, ISSUER_ROLE);
         _;
     }
 
     /// @dev Caller is an approver of an active university. (Part 3: approve, suspend, revoke)
     modifier onlyApprover() {
-        _checkRole(APPROVER_ROLE);
-        _requireActiveUniversity(employees[msg.sender].universityId);
+        _checkStaff(StaffRole.Approver, APPROVER_ROLE);
         _;
     }
 
@@ -128,14 +130,6 @@ contract CredentialRegistry is AccessControl {
         _;
     }
 
-    /// @dev The caller works at the university that owns the credential,
-    ///      so a university can never touch another university's credentials. (Part 3)
-    modifier onlySameUniversity(bytes32 credentialHash) {
-        if (credentials[credentialHash].universityId != employees[msg.sender].universityId) {
-            revert NotSameUniversity();
-        }
-        _;
-    }
 
     // ───────────────────────── Constructor ───────────────────────────
     constructor() {
@@ -252,6 +246,24 @@ contract CredentialRegistry is AccessControl {
     }
 
     // ────────────────────────── Internal ─────────────────────────────
+    /// @dev Gas: reads employees[msg.sender] once (one storage slot) for both the
+    ///      role check and the active-university check. Same error as AccessControl.
+    function _checkStaff(StaffRole role, bytes32 roleId) internal view {
+        Employee memory emp = employees[msg.sender];
+        if (emp.role != role) revert AccessControlUnauthorizedAccount(msg.sender, roleId);
+        _requireActiveUniversity(emp.universityId);
+    }
+
+    /// @dev Replaces the credentialExists + onlySameUniversity modifiers in the
+    ///      lifecycle functions: the credential slot is read once and the storage
+    ///      pointer is reused by the function body. Same checks, same order.
+    ///      A university can never touch another university's credentials.
+    function _ownCredential(bytes32 credentialHash) internal view returns (Credential storage credential) {
+        credential = credentials[credentialHash];
+        if (credential.proposer == address(0)) revert CredentialNotFound(credentialHash);
+        if (credential.universityId != employees[msg.sender].universityId) revert NotSameUniversity();
+    }
+
     function _requireActiveUniversity(uint32 universityId) internal view {
         if (!universities[universityId].active) revert UniversityInactive(universityId);
     }
@@ -334,11 +346,8 @@ function proposeCredential(
 )
     external
     onlyApprover
-    credentialExists(credentialHash)
-    onlySameUniversity(credentialHash)
 {
-    Credential storage credential =
-        credentials[credentialHash];
+    Credential storage credential = _ownCredential(credentialHash);
 
     if (credential.status != Status.Proposed) {
         revert InvalidCredentialStatus();
@@ -346,7 +355,7 @@ function proposeCredential(
 
     if (
         block.timestamp >
-        credential.proposedAt + APPROVAL_WINDOW
+        uint256(credential.proposedAt) + APPROVAL_WINDOW
     ) {
         revert ApprovalWindowExpired();
     }
@@ -364,11 +373,8 @@ function proposeCredential(
 )
     external
     onlyApprover
-    credentialExists(credentialHash)
-    onlySameUniversity(credentialHash)
 {
-    Credential storage credential =
-        credentials[credentialHash];
+    Credential storage credential = _ownCredential(credentialHash);
 
     if (credential.status != Status.Active) {
         revert InvalidCredentialStatus();
@@ -385,15 +391,13 @@ function proposeCredential(
 )
     external
     onlyApprover
-    credentialExists(credentialHash)
-    onlySameUniversity(credentialHash)
 {
-    Credential storage credential =
-        credentials[credentialHash];
+    Credential storage credential = _ownCredential(credentialHash);
 
+    Status current = credential.status; // gas: read the status once
     if (
-        credential.status != Status.Active &&
-        credential.status != Status.Suspended
+        current != Status.Active &&
+        current != Status.Suspended
     ) {
         revert InvalidCredentialStatus();
     }
