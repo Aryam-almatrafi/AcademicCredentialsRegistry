@@ -117,7 +117,8 @@ npx hardhat run scripts/deploy.js --network sepolia
 The smart contract has been successfully verified on Sepolia Etherscan.
 
 ```bash
-npx hardhat verify --network sepolia CONTRACT_ADDRESS
+npx hardhat verify --network sepolia 0x360035f4Fb250D8D37E96342Ed262f67AEaC1743
+
 ```
 
 ## Contract Address
